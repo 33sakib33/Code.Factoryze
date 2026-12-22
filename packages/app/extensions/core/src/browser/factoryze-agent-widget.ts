@@ -18,7 +18,7 @@ const data = (value: unknown): Data => value && typeof value === 'object' ? valu
 const kindIcon: Record<string, string> = { read: 'eye', edit: 'edit', execute: 'terminal', search: 'search' };
 
 export type AgentActions = { settings(): void; openFile(path: string): void; setBudget(limit: number): Promise<void>;
-  isLab?():boolean; labStatus?():Promise<LabDesktopStatus|null>;
+  isLab?():boolean; isContest?():boolean; labStatus?():Promise<LabDesktopStatus|null>;
   usageIssues(): Promise<UsageIssue[]>; reconcile(input: Reconciliation): Promise<void> };
 
 /** The Factoryze agent: prompts, tool rows, approval cards and the per-prompt cost of each turn. */
@@ -118,7 +118,7 @@ export class FactoryzeAgentWidget extends BaseWidget implements AgentClient {
     this.banner.replaceChildren();
     if (status === 'exhausted') this.banner.append(el('div', { class: 'fz-banner', role: 'status' }, el('h3', { text: 'Token budget used up' }),
       el('p', { text: 'The agent is paused for this attempt. You can still edit, run tests and submit.' }),
-      this.actions.isLab?.()?el('p',{class:'fz-help',text:'The instructor controls this lab budget.'}):button('Raise budget', () => this.raiseBudget(), { small: true })));
+      this.actions.isLab?.()?el('p',{class:'fz-help',text:'The instructor controls this lab budget.'}):this.actions.isContest?.()?el('p',{class:'fz-help',text:'Every player has the same budget for this problem.'}):button('Raise budget', () => this.raiseBudget(), { small: true })));
     else if (status === 'incomplete') this.banner.append(el('div', { class: 'fz-banner', role: 'status' }, el('h3', { text: 'Token count incomplete' }),
       el('p', { text: 'The last response ended before your provider reported its usage. The agent is paused until the count is fixed.' }),
       this.actions.isLab?.()?el('p',{class:'fz-help',text:'Ask the instructor to reconcile the server usage record.'}):button('Fix token count', () => void this.fixTokenCount(), { small: true })));
@@ -136,6 +136,8 @@ export class FactoryzeAgentWidget extends BaseWidget implements AgentClient {
     if(this.actions.isLab?.()&&!this.connected){const notice=this.labNotice??labAgentNotice(null);
       this.log.replaceChildren(el('div',{class:'fz-agent-empty'},el('h3',{text:notice.title}),el('p',{text:notice.text}),button('Lab connection',()=>this.actions.settings(),{small:true})));
       void this.actions.labStatus?.().then(status=>{const next=labAgentNotice(status);if(next.title!==notice.title||next.text!==notice.text){this.labNotice=next;this.render();}}).catch(()=>{});return;}
+    if (this.actions.isContest?.() && !this.connected && this.configuration.state !== 'checking') { this.log.replaceChildren(el('div', { class: 'fz-agent-empty' }, el('h3', { text: 'Turn on the agent' }),
+      el('p', { text: 'Contests count tokens on the server, so the agent runs on Factoryze credits here. You can also solve by hand.' }), button('Choose a model', () => this.actions.settings(), { kind: 'primary' }))); return; }
     if (this.configuration.state === 'unavailable') this.log.replaceChildren(el('div', { class: 'fz-agent-empty' }, el('h3', { text: 'Couldn\'t read the model settings' }),
       el('p', { text: 'Your draft stays here. Try again, or check the connection in Settings.' }), button('Try again', () => void this.configuration.refresh(), { small: true })));
     else if (!this.connected && this.configuration.state !== 'checking') this.log.replaceChildren(el('div', { class: 'fz-agent-empty' }, el('h3', { text: 'Connect a model to use the agent' }),

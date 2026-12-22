@@ -1,5 +1,5 @@
 import { BaseWidget } from '@theia/core/lib/browser/widgets/widget';
-import type { AttemptSummary, ModelSettingsView, ReportSummary, TaskPack } from '@factoryze/protocol';
+import type { AttemptSummary, ContestSummary, ModelSettingsView, ReportSummary, TaskPack } from '@factoryze/protocol';
 import type { PracticeTask, TaskTopicCount } from '../common/task-service';
 import { isModelConfigured } from '@factoryze/protocol';
 import type { TaskService } from '../common/task-service';
@@ -7,6 +7,7 @@ import { button, el, errorText, meter } from './dom';
 import { continueAttempts, dateLabel, relativeTime, tokens } from './flow-model';
 import { browseTasks, pageSize, topicFacets, topicLabel, untaggedTopic } from './task-browser';
 import { starterPicks } from './first-run';
+import { ContestClock, countdown, currentAttempts, duration, homeContest, phaseOf, plural, startLabel } from './contest-model';
 import { homeRecord, latestResults, recordCellLabel, recordSummary, taskStatus } from './home-record';
 
 export type HomeActions = {
@@ -16,6 +17,10 @@ export type HomeActions = {
   connect(): void;
   report(summary: ReportSummary): void;
   joinLab?():void;
+  /** Opens the contest list, or one contest. */
+  contests?(id?: string):void;
+  /** Tells the title bar whether this service runs contests. */
+  contestsKnown?(available: boolean):void;
 };
 
 /**
@@ -35,6 +40,10 @@ export class FactoryzeHomeWidget extends BaseWidget {
   private taskPage = 0;
   private hostedPage = 0;
   private hostedCursors = [''];
+  private readonly contestClock = new ContestClock();
+  private contests: ContestSummary[] | null = null;
+  /** Filled when the service answers, so a slow or missing service never holds Home back. */
+  private readonly contestSlot = el('div', { class: 'fz-home-contest', hidden: true });
 
   constructor(private readonly service: TaskService, private readonly actions: HomeActions) {
     super();
@@ -47,13 +56,15 @@ export class FactoryzeHomeWidget extends BaseWidget {
     this.node.append(this.content);
     const refresh = () => { void this.refresh(); };
     window.addEventListener('factoryze-settings-changed', refresh);
-    this.toDispose.push({ dispose: () => window.removeEventListener('factoryze-settings-changed', refresh) });
+    const contestTimer = window.setInterval(() => { if (this.node.offsetParent) this.renderContest(); }, 1000);
+    this.toDispose.push({ dispose: () => { window.removeEventListener('factoryze-settings-changed', refresh); window.clearInterval(contestTimer); } });
   }
 
   protected override onActivateRequest(): void { this.tab = 'tasks'; this.node.focus(); void this.refresh(); }
 
   async refresh(): Promise<void> {
     const generation = ++this.generation;
+    void this.loadContests();
     try {
       const [tasks, attempts, reports, settings, hostedTopics] = await Promise.all([this.service.localTasks(), this.service.attempts(), this.service.reports(),
         this.service.settings().catch(() => null), this.service.hostedTopics().catch(() => [])]);
@@ -62,6 +73,28 @@ export class FactoryzeHomeWidget extends BaseWidget {
       if (generation === this.generation) this.content.replaceChildren(el('p', { class: 'fz-error', role: 'alert', text: errorText(error) }),
         button('Try again', () => void this.refresh()));
     }
+  }
+
+  private async loadContests(): Promise<void> {
+    if (!this.actions.contests) return;
+    // Offline, keep what was shown: its times are still right.
+    try { const reply = await this.service.contests(); if (reply) this.contestClock.sync(reply.serverTime); this.contests = reply?.contests ?? null; } catch { return; }
+    this.actions.contestsKnown?.(this.contests !== null);
+    this.renderContest();
+  }
+  private contestKey = '';
+  private renderContest(): void {
+    const contest = this.contests && homeContest(this.contests, this.contestClock.now()), phase = contest && phaseOf(contest, this.contestClock.now());
+    const key = contest ? `${contest.id} ${phase} ${contest.joined} ${contest.players}` : '';
+    if (key !== this.contestKey) {
+      this.contestKey = key; this.contestSlot.hidden = !contest;
+      const label = phase === 'live' ? contest!.joined ? 'Enter contest' : 'Join now' : contest?.joined ? 'View contest' : 'Join';
+      this.contestSlot.replaceChildren(...(contest ? [el('div', {}, el('h2', {}, el('span', { class: `fz-ct-pill fz-ct-${phase}`, text: phase === 'live' ? 'Live' : 'Contest' }), contest.title, contest.joined ? el('span', { class: 'fz-hosted-tag', text: 'Joined' }) : null),
+        el('p', { text: [phase === 'live' ? '' : startLabel(contest.startsAt), duration(contest), plural(contest.problemCount, 'problem'), plural(contest.players, 'player')].filter(Boolean).join(' · ') })),
+        el('div', { class: 'fz-ct-left' }, el('span', { text: phase === 'live' ? 'Ends in' : 'Starts in' }), el('time', { class: 'fz-ct-clock' })),
+        button(label, () => this.actions.contests!(contest.id), { kind: 'primary', aria: `${label}: ${contest.title}` })] : []));
+    }
+    if (contest) this.contestSlot.querySelector('time')!.textContent = countdown(Date.parse(phase === 'live' ? contest.endsAt : contest.startsAt) - this.contestClock.now());
   }
 
   private render(tasks: PracticeTask[], attempts: AttemptSummary[], reports: ReportSummary[], settings: ModelSettingsView | null, remoteTopics: TaskTopicCount[]): void {
@@ -87,15 +120,15 @@ export class FactoryzeHomeWidget extends BaseWidget {
           el('li', { text: `${tokens(task.budgetTokens ?? settings?.budgetTokens ?? 100_000)} tokens` })),
         button('Start', () => this.actions.start(task, attempts), { kind: recommended ? 'primary' : undefined, aria: `Start with ${task.title}` }))))) : null;
 
-    const recent = continueAttempts(attempts, this.showAllAttempts ? 'all' : 3);
+    const resumable = currentAttempts(attempts), recent = continueAttempts(resumable, this.showAllAttempts ? 'all' : 3);
     if (recent.length) main.push(el('section', { class: 'fz-home-section fz-home-continue', aria: { label: 'Continue' } }, el('div', { class: 'fz-section-head' }, el('h2', { text: 'Continue' }),
-      ...(attempts.length > 3 ? [button(this.showAllAttempts ? 'Show recent attempts' : 'Show all attempts', () => {
+      ...(resumable.length > 3 ? [button(this.showAllAttempts ? 'Show recent attempts' : 'Show all attempts', () => {
         this.showAllAttempts = !this.showAllAttempts;
         this.render(tasks, attempts, reports, settings, remoteTopics);
       }, { small: true })] : [])),
       el('div', { class: 'fz-continue-list' }, ...recent.map((attempt, index) => el('article', { class: `fz-continue${index ? ' fz-other' : ''}` },
         el('div', {}, el('h3', { text: attempt.title }),
-          el('p', { text: `Attempt ${attempt.attempt}, started ${relativeTime(attempt.startedAt)}. ${attempt.latest
+          el('p', { text: attempt.contest ? `${attempt.contest.title}, problem ${attempt.contest.letter}. Last worked on ${relativeTime(attempt.lastActivityAt)}.` : `Attempt ${attempt.attempt}, started ${relativeTime(attempt.startedAt)}. ${attempt.latest
             ? `Last submitted ${relativeTime(attempt.latest.submittedAt)}: ${attempt.latest.passed} of ${attempt.latest.total} checks passed.`
             : `Last worked on ${relativeTime(attempt.lastActivityAt)}.`}` })),
         el('div', { class: 'fz-usage' }, meter([{ tokens: attempt.weighted, label: 'Used' }], attempt.budgetLimit, true),
@@ -270,7 +303,7 @@ export class FactoryzeHomeWidget extends BaseWidget {
       tab.dataset.tab = id; tab.addEventListener('click', () => { this.tab = id; showTab(); }); tabs.append(tab);
     }
     showTab();
-    this.content.replaceChildren(intro, tabs, grid);
+    this.content.replaceChildren(intro, this.contestSlot, tabs, grid);
     void loadHosted();
   }
 }

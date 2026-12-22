@@ -1,4 +1,5 @@
 import type { PromptUsage, TokenUsage, UsageTotals } from '@factoryze/protocol';
+import { countdown } from './contest-model.ts';
 
 export const taskStartKey = (workspace: string): string => `factoryze:task-start:${workspace}`;
 
@@ -9,7 +10,10 @@ export type MetricsSnapshot = {
   raw: TokenUsage;
   startedAt?: number; taskTitle?: string; status?: UsageTotals['status'];
   attempt?: number; model?: string | null;
+  contest?: ContestClockView; contests: boolean;
 };
+/** A contest problem shows the time left instead of the time spent. The function reads the contest's own clock. */
+export type ContestClockView = { title: string; letter: string; remaining(): number; over(): boolean };
 
 /** Presentation state only. The engine remains the source of truth for metered totals. */
 export class WorkbenchMetrics {
@@ -24,6 +28,8 @@ export class WorkbenchMetrics {
   private workspace?: string;
   private attempt?: number;
   private model?: string | null;
+  private contest?: ContestClockView;
+  private contests = false;
   private readonly listeners = new Set<() => void>();
 
   subscribe(listener: () => void): () => void {
@@ -61,6 +67,10 @@ export class WorkbenchMetrics {
   setAttempt(attempt?: number): void { this.attempt = attempt; this.emit(); }
   /** The connected model's name, or null when no model is connected. */
   setModel(model: string | null): void { this.model = model; this.emit(); }
+
+  setContest(contest?: ContestClockView): void { this.contest = contest; this.emit(); }
+  /** True once the connected service is known to run contests. */
+  setContests(available: boolean): void { if (this.contests !== available) { this.contests = available; this.emit(); } }
 
   onUsage(totals: UsageTotals): boolean {
     if (this.workspace && totals.workspace && this.workspace !== totals.workspace) return false;
@@ -126,11 +136,14 @@ export class WorkbenchMetrics {
       taskTitle: this.taskTitle,
       attempt: this.attempt,
       model: this.model,
+      ...(this.contest ? { contest: this.contest } : {}),
+      contests: this.contests,
     };
   }
 
   elapsed(now = Date.now()): string {
     if (this.home) return '—';
+    if (this.contest) return this.contest.over() ? 'Ended' : countdown(this.contest.remaining());
     if (this.startedAt === undefined) return '—';
     const seconds = Math.max(0, Math.floor((now - this.startedAt) / 1000));
     const minutes = Math.floor(seconds / 60);

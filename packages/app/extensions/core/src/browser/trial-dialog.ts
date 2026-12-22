@@ -11,12 +11,13 @@ export function connectionTabs(selected:'byok'|'trial',change:(mode:'byok'|'tria
 const money=(value:number)=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',minimumFractionDigits:2,maximumFractionDigits:6}).format(value/1000000);
 const field=(label:string,control:HTMLElement)=>{control.setAttribute('aria-label',label);return el('label',{class:'fz-field'},el('span',{text:label}),control);};
 const input=(type='text')=>el('input',{class:'fz-input',type});
-export function trialConnectionDialog(service:TaskService,byok:()=>void,saved:(view:ModelSettingsView)=>void):void {
- const m=modal('Connect a model',{wide:true});
+/** `contest` leaves out the personal key, which contests do not use. Signing in alone closes the dialog; choosing a model stays open for it. */
+export function trialConnectionDialog(service:TaskService,byok:()=>void,saved:(view:ModelSettingsView)=>void,contest?:'signin'|'agent'):void {
+ const m=modal(contest==='signin'?'Sign in':contest==='agent'?'Turn on the agent':'Connect a model',{wide:true});
  const content=el('div',{class:'fz-trial-content'}),error=el('p',{class:'fz-error',role:'alert'}),status=el('p',{class:'fz-status',role:'status'});
  // Read aloud only: news the visible text already carries, such as a request that has just been sent.
  const announce=el('p',{class:'fz-visually-hidden',role:'status'});
- const tabs=connectionTabs('trial',()=>{m.close();byok();});m.body.append(tabs,content,status,announce,error);
+ m.body.append(...(contest?[]:[connectionTabs('trial',()=>{m.close();byok();})]),content,status,announce,error);
  let view:TrialAccountView|undefined,busy=false,closed=false,email='',codeStep=false,resendAt=0;
  let resend:HTMLButtonElement|undefined,timer:ReturnType<typeof setTimeout>|undefined;
  // Approval can arrive while this dialog is open: look again whenever the window regains focus.
@@ -39,16 +40,16 @@ export function trialConnectionDialog(service:TaskService,byok:()=>void,saved:(v
    else{control.value=email;control.autocomplete='email';control.maxLength=254;}
    form.append(field(codeStep?'6-digit sign-in code':'Email address',control));
    const submit=async()=>{if(!form.reportValidity())return;await run(async()=>{
-    if(codeStep){view=await service.trialVerifyCode(control.value);control.value='';if(view.selected)window.dispatchEvent(new Event('factoryze-connection-changed'));window.dispatchEvent(new Event('factoryze-settings-changed'));}
+    if(codeStep){view=await service.trialVerifyCode(control.value);control.value='';if(view.selected)window.dispatchEvent(new Event('factoryze-connection-changed'));window.dispatchEvent(new Event('factoryze-settings-changed'));if(contest==='signin'&&view.signedIn){m.close();return;}}
     else{email=control.value.trim().toLowerCase();await service.trialRequestCode(email);codeStep=true;resendAt=Date.now()+60000;}
     render();
    });};
    form.addEventListener('submit',e=>{e.preventDefault();void submit();});
    const primary=button(codeStep?'Verify and continue':'Send sign-in code',()=>void submit(),{kind:'primary'});
-   content.replaceChildren(title,intro,form);
+   content.replaceChildren(...(contest&&!codeStep?[]:[title]),intro,form);
    if(codeStep){resend=button('Send a new code',()=>void run(async()=>{await service.trialRequestCode(email);resendAt=Date.now()+60000;status.textContent='A new code has been requested.';}),{kind:'link'});
     content.append(el('div',{class:'fz-actions'},resend,button('Use another email',()=>{codeStep=false;error.textContent='';render();},{kind:'link'})));}
-   content.append(el('p',{class:'fz-help',text:'Credit is attached to your email, so there is no other code to enter. If none is waiting, you can ask for some after signing in.'}));footer(primary);countdown();control.focus();return;
+   if(contest!=='signin')content.append(el('p',{class:'fz-help',text:'Credit is attached to your email, so there is no other code to enter. If none is waiting, you can ask for some after signing in.'}));footer(primary);countdown();control.focus();return;
   }
   const a=view.account!;const credit=trialCreditState(view);
   // While a request is waiting, "$0.00" would read as an answer, so the amount is left out until there is one.
@@ -67,7 +68,7 @@ export function trialConnectionDialog(service:TaskService,byok:()=>void,saved:(v
   const next=el('div',{class:credit.kind==='ready'?'fz-help':'fz-callout'},el('p',{text:credit.message}));
   // Without usable credit the message comes first and there is no model to choose.
   const choosing=credit.kind==='ready';
-  if(choosing)content.replaceChildren(el('p',{class:'fz-lead',text:'Use the project’s allowance for model requests. Your tools, approvals and task token budget stay on this computer.'}),account,next,field('Trial model',select),limits,el('p',{class:'fz-help',text:'Trial credit is shared across attempts. Each attempt also keeps its own token limit. Factoryze will not switch to your API key automatically.'}));
+  if(choosing)content.replaceChildren(el('p',{class:'fz-lead',text:contest?'Pick the model your agent uses. The server counts its tokens for the contest.':'Use the project’s allowance for model requests. Your tools, approvals and task token budget stay on this computer.'}),account,next,field('Trial model',select),limits,el('p',{class:'fz-help',text:'Trial credit is shared across attempts. Each attempt also keeps its own token limit. Factoryze will not switch to your API key automatically.'}));
   else content.replaceChildren(next,account);
   const actions:Record<TrialFooterButton['action'],()=>void>={
    close:()=>m.close(),

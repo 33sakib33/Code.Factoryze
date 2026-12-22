@@ -689,6 +689,10 @@ The website already accepts reviewed hosted submissions and the base repository 
 
 The current rules award the PR author or the verified hosted submitter for a new accepted problem, with badges at one and five accepted problems and for contributing through both routes. Corrections and co-authors receive no automatic award; withdrawn-task handling and historical backfill remain policy decisions. Before public release, review the authentication changes, configure a separate scope-free GitHub OAuth app and a signed repository webhook, decide whether to backfill history, and verify the hosted flow. Recognition has no monetary or sponsored-model value. These tasks do not clear the desktop/lab release gates above.
 
+### Online contests (implemented 2026-12-22, not deployed)
+
+Timed contests built from Hosted tasks, using the lab's server-owned clock, budget, hidden checks and token count. The software is complete in the three repositories and off by default. Before a public contest: run `pnpm contest:judge` against real Docker on the service host, upload tasks and keep them switched off, review the gateway and credential changes, and hold a small trial contest. Prizes, ratings, teams and virtual participation are not planned here. See [online contests](docs/contests.md).
+
 ### Browser participation and social rewards (planning, 2026-11-06)
 
 The owner identified desktop installation as a participation barrier and supplied an AI Developer Reward & Social Engagement PRD, with the instruction to retain the existing Go backend. The [development flow](docs/social-rewards-development-flow.md) maps that PRD to the current Go/MongoDB, Astro and TypeScript-engine architecture; [screen wireframes](docs/social-rewards-ux-flow.md) cover the first experience and later community surfaces.

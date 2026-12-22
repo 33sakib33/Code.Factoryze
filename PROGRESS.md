@@ -2,6 +2,17 @@
 
 Source of scope and release order: [PLAN.md](PLAN.md). Browser/community development has a synthetic prototype, Go-backed membership/privacy, a reviewed public catalog, private drafts/check jobs and disabled guided practice with immutable private result copies. Public rollout, tamper-resistant grading and reward services remain open. Desktop/lab implementation and their open release gates remain separate. Dated entries preserve historical checks and decisions.
 
+## 2026-12-22 — Online contests (desktop, protocol, engine and judge)
+
+The owner asked for the lab's mechanism online, in the style of Codeforces and AtCoder: people join and solve one or more existing tasks. The rules, API and administration are in the backend repository (`docs/contests.md` there); the list, contest and standings pages are in the frontend. This repository has the app and the judge. See [online contests](docs/contests.md).
+
+- **App:** Contests on Home, in the File menu and in the title bar; a contest page with problems, standings and your submissions; the attempt workbench with the time left, problem switching, submit, verdict and a safe way to restore the starter files.
+- **Trust:** the server holds the clock, budget, hidden checks and token count. The app receives public files only. Contest problems run on Factoryze credits, and local grading and budget changes are refused for them.
+- **Judge:** `pnpm contest:judge` leases submissions over a loopback listener and grades them with the lab's Docker grader. A judge fault is never a wrong answer.
+- **Protocol:** new contest schemas. Existing schemas are unchanged except for an optional `contest` on attempts and new gateway error codes.
+
+Verification on macOS/arm64: 354/354 editor tests and typecheck; the source build driven end to end against a local backend, from Home to join, agent run, wrong and accepted submissions, standings and the end of a contest. In that run the verdicts came from a stand-in grader on the real judge protocol. **Not verified:** `contest:judge` against real Docker, Windows and Linux, a packaged app, a paid model and a contest with many real players. The gateway, credential and permission changes need human review before merge.
+
 ## 2026-11-28 — Home without the page scroll (desktop, 0.0.11)
 
 The owner pointed out that results, the lab and importing a task sat below the task list on Home, where nobody knows to scroll. Three layouts were proposed in `mockups/home-options.html`; the owner chose option A.

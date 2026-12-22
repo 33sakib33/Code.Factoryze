@@ -27,6 +27,11 @@ import { guideActive, nextTask, nextTaskLabel } from './first-run';
 import { guideDismissed, markGuide } from './first-run-guide';
 import { el, errorText, modal, button } from './dom';
 import { joinLabDialog, labStatusDialog } from './lab-dialog';
+import { trialConnectionDialog } from './trial-dialog';
+import { FactoryzeContestsWidget, type ContestActions } from './factoryze-contests-widget';
+import { openProblemDialog, restoreStarterDialog, submitContestDialog } from './contest-dialogs';
+import { ContestSession } from './contest-session';
+import { verdictCopy } from './contest-model';
 
 const EXPLORER = 'explorer-view-container';
 
@@ -41,6 +46,7 @@ export class FactoryzeSoloContribution implements FrontendApplicationContributio
   private readonly brief = new FactoryzeBriefWidget();
   private readonly tests = new FactoryzeTestsWidget();
   private report?: FactoryzeReportWidget;
+  private contest?: ContestSession;
   private reportSelection?: { workspace: string; submissions: number };
   private reportFrom: 'home' | 'attempt' = 'home';
   /** In Home mode, pages render in a full-window layer below the title bar instead of the IDE's main area. */
@@ -55,6 +61,7 @@ export class FactoryzeSoloContribution implements FrontendApplicationContributio
 
   registerCommands(commands: CommandRegistry): void {
     commands.registerCommand({ id: 'factoryze.home', label: 'Factoryze: Home' }, { execute: () => this.goHome() });
+    commands.registerCommand({ id: 'factoryze.contests', label: 'Factoryze: Contests' }, { execute: () => this.contest ? this.showContests(this.contest.attempt.id, 'standings') : this.showContests() });
     commands.registerCommand({ id: 'factoryze.settings', label: 'Factoryze: Settings' }, { execute: () => this.openSettings() });
     commands.registerCommand({ id: 'factoryze.task.open-folder', label: 'Factoryze: Open Task Folder…' }, { execute: () => this.importTask(false) });
     commands.registerCommand({ id: 'factoryze.task.open-zip', label: 'Factoryze: Open Task ZIP…' }, { execute: () => this.importTask(true) });
@@ -62,7 +69,7 @@ export class FactoryzeSoloContribution implements FrontendApplicationContributio
     commands.registerCommand({ id: 'factoryze.attempt.submit', label: 'Factoryze: Submit Attempt' }, { execute: () => this.submit(), isEnabled: () => !!this.root });
   }
   registerMenus(menus: MenuModelRegistry): void {
-    for (const [commandId, label] of [['factoryze.home', 'Home'], ['factoryze.task.open-folder', 'Open Task Folder…'], ['factoryze.task.open-zip', 'Open Task ZIP…'], ['factoryze.settings', 'Settings…']])
+    for (const [commandId, label] of [['factoryze.home', 'Home'], ['factoryze.contests', 'Contests'], ['factoryze.task.open-folder', 'Open Task Folder…'], ['factoryze.task.open-zip', 'Open Task ZIP…'], ['factoryze.settings', 'Settings…']])
       menus.registerMenuAction(CommonMenus.FILE_OPEN, { commandId, label });
   }
 
@@ -86,6 +93,8 @@ export class FactoryzeSoloContribution implements FrontendApplicationContributio
   private async loadModel(): Promise<void> {
     if(this.isLabAttempt()){this.metrics.setModel(`${this.context!.lab!.model} · ${this.context!.lab!.id}`);return;}
     const settings = await this.tasks.settings().catch(() => null);
+    // A contest counts tokens on the server, so a personal key is not a usable connection there.
+    if (this.isContestAttempt() && settings?.authentication !== 'trial') { this.metrics.setModel(null); return; }
     this.metrics.setModel(isModelConfigured(settings) ? settings!.model+(settings!.authentication==='trial'?' · Trial credits':'') : null);
   }
 
@@ -136,7 +145,52 @@ export class FactoryzeSoloContribution implements FrontendApplicationContributio
       connect: () => void this.openSettings(true),
       report: summary => void this.showSavedReport(summary),
       joinLab:()=>joinLabDialog(this.tasks,workspace=>this.openAttempt(workspace,true)),
+      contests: id => void this.showContests(id),
+      contestsKnown: available => this.metrics.setContests(available),
     };
+  }
+
+  /* ---------- Contests ---------- */
+  contestActions(): ContestActions {
+    return { back: () => { if (this.overlay) void this.showHome(); else this.manager.tryGetWidget(FactoryzeContestsWidget.ID)?.close(); },
+      connect: purpose => this.connectForContest(purpose), openProblem: (contest, letter) => this.openContestProblem(contest, letter) };
+  }
+  /** Opens over whatever is on screen, so a player signs in or picks a model without leaving the contest. */
+  private connectForContest(purpose: 'signin' | 'agent'): void { trialConnectionDialog(this.tasks, () => undefined, () => undefined, purpose); }
+  private async showContests(id?: string, tab?: 'problems' | 'standings'): Promise<void> {
+    const contests = await this.manager.getOrCreateWidget<FactoryzeContestsWidget>(FactoryzeContestsWidget.ID);
+    await this.present(contests);
+    if (id) contests.showContest(id, tab); else contests.showList();
+  }
+  private openContestProblem(contest: string, letter: string): void {
+    // Already open: go back to the editor instead of reloading the window.
+    if (this.contest?.attempt.id === contest && this.contest.attempt.letter === letter) { this.manager.tryGetWidget(FactoryzeContestsWidget.ID)?.close(); return; }
+    openProblemDialog(this.tasks, contest, letter, workspace => this.openAttempt(workspace, true));
+  }
+  isContestAttempt(): boolean { return !!this.root && !!this.context?.contest; }
+  private startContest(attempt: NonNullable<PracticeWorkspace['contest']>, root: string): void {
+    const session = this.contest = new ContestSession(attempt, this.tasks);
+    this.metrics.setContest({ title: attempt.title, letter: attempt.letter, remaining: () => session.remaining, over: () => session.phase === 'ended' || session.phase === 'cancelled' });
+    let live = session.phase === 'live';
+    const render = (): void => {
+      this.brief.displayContest(session, { openProblem: letter => this.openContestProblem(attempt.id, letter), openContest: () => void this.showContests(attempt.id, 'standings'),
+        restore: () => restoreStarterDialog(() => this.tasks.resetContestProblem(root)) });
+    };
+    session.subscribe(render); render(); session.start();
+    const timer = window.setInterval(() => {
+      if (!live || session.phase === 'live') { live = session.phase === 'live'; return; }
+      window.clearInterval(timer); render();
+      void this.messages.info(`${attempt.title} has ended. Your files stay here.`, 'See results').then(choice => { if (choice) void this.showContests(attempt.id, 'standings'); });
+    }, 1000);
+  }
+  private submitContest(root: string): void {
+    const session = this.contest!;
+    submitContestDialog(session, root, this.tasks, { save: () => this.commands.executeCommand('core.saveAll').then(() => undefined),
+      standings: () => void this.showContests(session.attempt.id, 'standings'), openProblem: letter => this.openContestProblem(session.attempt.id, letter),
+      notify: submission => {
+        const copy = verdictCopy(submission, session.view?.contest.rules.wrongTokens ?? 1000);
+        void this.messages[copy.kind === 'pass' ? 'info' : 'warn'](`${copy.title}. ${copy.text}`, 'Standings').then(choice => { if (choice) void this.showContests(session.attempt.id, 'standings'); });
+      } });
   }
 
   private async startTask(task: PracticeTask, attempts: AttemptSummary[]): Promise<void> {
@@ -180,6 +234,7 @@ export class FactoryzeSoloContribution implements FrontendApplicationContributio
     this.metrics.startTask(root, started, context.task.title, context.budgetTokens);
     this.metrics.setAttempt(this.attempt?.attempt);
     this.brief.display(context);
+    if (context.contest) this.startContest(context.contest, root);
 
     const explorer = await this.manager.getOrCreateWidget(EXPLORER);
     if (!explorer.isAttached) await this.shell.addWidget(explorer, { area: 'left', rank: 100 });
@@ -195,7 +250,7 @@ export class FactoryzeSoloContribution implements FrontendApplicationContributio
     if (usage) agent.onUsage(usage);
     // A first attempt gets the five-step guide. A failed lookup shows no guide rather than a wrong one.
     void this.tasks.reports().then(reports => {
-      if (guideActive({ reports: reports.length, dismissed: guideDismissed(), lab: !!context.lab }))
+      if (guideActive({ reports: reports.length, dismissed: guideDismissed(), lab: !!context.lab || !!context.contest }))
         agent.showGuide(root, this.attempt && this.attempt.weighted > 0 ? { ask: true } : {});
     }).catch(() => undefined);
     void this.tasks.promptUsage(root).then(prompts => this.metrics.seedPrompts(root, prompts)).catch(() => undefined);
@@ -238,6 +293,7 @@ export class FactoryzeSoloContribution implements FrontendApplicationContributio
         dialog.body.append(el('p',{class:'fz-lead',text:`Submission ${receipt.number} is saved on the lab server.`}),el('p',{class:'fz-help',text:'Your instructor will release the report after server grading. You can keep working while the lab is open; closing the lab saves the final synchronized files.'}));
         dialog.foot.append(button('Back to attempt',()=>dialog.close(),{kind:'primary'}));},true);return;
     }
+    if (this.contest) { this.submitContest(root); return; }
     const hosted = await this.tasks.hostedSubmitInfo(root).catch(() => null);
     submitDialog(async ({ includeSolution }) => {
       const report = await this.tasks.submit(root, { includeSolution });
@@ -325,6 +381,7 @@ export class FactoryzeSoloContribution implements FrontendApplicationContributio
     const settings = await this.manager.getOrCreateWidget<FactoryzeSettingsWidget>(FactoryzeSettingsWidget.ID);
     await this.present(settings);
     await settings.refresh();
+    if (this.isContestAttempt() && !(await this.tasks.contestReadiness().catch(() => ({ agent: true }))).agent) { this.connectForContest('agent'); return; }
     if (connect) { if (trial) settings.connectTrial(); else settings.connect(); }
   }
   settingsBack(): void {

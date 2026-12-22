@@ -5,7 +5,7 @@ import { WorkbenchPanes, type PaneArea } from './workbench-panes';
 import { button, el, icon, meter } from './dom';
 import { tokens } from './flow-model';
 
-export type TitleBarActions = { home(): void; settings(): void; runTests(): void; submit(): void };
+export type TitleBarActions = { home(): void; contests(): void; settings(): void; runTests(): void; submit(): void };
 
 /**
  * The title row. On Home it shows the product and the model connection. Inside an attempt it shows
@@ -27,6 +27,8 @@ export class FactoryzeMetricsWidget extends BaseWidget {
   private readonly budgetButton = el('button', { type: 'button', class: 'fz-budget-btn', aria: { expanded: 'false', label: 'Token budget details' } });
   private readonly popover = el('div', { class: 'fz-popover', hidden: true, role: 'dialog', aria: { label: 'Token budget details' } });
   private readonly clock = el('time');
+  private readonly timer: HTMLElement;
+  private readonly contestsButton: HTMLButtonElement;
   private readonly paneButtons = new Map<PaneArea, HTMLButtonElement>();
 
   constructor(private readonly metrics: WorkbenchMetrics, private readonly panes: WorkbenchPanes, actions: TitleBarActions) {
@@ -34,7 +36,9 @@ export class FactoryzeMetricsWidget extends BaseWidget {
     this.id = FactoryzeMetricsWidget.ID;
     this.addClass('factoryze-metrics');
     const chip = el('button', { type: 'button', class: 'fz-chip', title: 'Model connection', on: { click: () => actions.settings() } }, this.chipDot, this.chipLabel);
-    this.homeBar.append(el('span', { class: 'fz-wordmark', text: 'Factoryze' }), el('span', { class: 'fz-grow' }), chip,
+    this.contestsButton = button('Contests', () => actions.contests(), { kind: 'quiet', small: true });
+    this.timer = el('button', { type: 'button', class: 'fz-timer', on: { click: () => { if (this.metrics.snapshot().contest) actions.contests(); } } }, icon('watch'), this.clock);
+    this.homeBar.append(el('span', { class: 'fz-wordmark', text: 'Factoryze' }), this.contestsButton, el('span', { class: 'fz-grow' }), chip,
       el('button', { type: 'button', class: 'fz-icon-btn', title: 'Settings', aria: { label: 'Settings' }, on: { click: () => actions.settings() } }, icon('settings-gear')));
 
     this.budgetButton.append(el('span', { class: 'fz-budget-text' }, el('span', {}, this.used, ' of ', this.limit, ' tokens'), this.left), this.meterSlot);
@@ -51,7 +55,7 @@ export class FactoryzeMetricsWidget extends BaseWidget {
       el('div', { class: 'fz-tb-group' }, button('Home', () => actions.home(), { kind: 'quiet', small: true, icon: 'chevron-left', title: 'Back to Home. This attempt stays in Continue.' }),
         el('span', { class: 'fz-divider' }), el('span', { class: 'fz-attempt-title' }, this.task, this.attempt)),
       this.budget,
-      el('div', { class: 'fz-tb-group' }, el('span', { class: 'fz-timer', title: 'Time since this attempt started' }, icon('watch'), this.clock),
+      el('div', { class: 'fz-tb-group' }, this.timer,
         button('Run tests', () => actions.runTests(), { small: true, icon: 'play' }), button('Submit', () => actions.submit(), { kind: 'primary', small: true }), toggles,
         el('button',{type:'button',class:'fz-icon-btn',title:'Settings',aria:{label:'Settings'},on:{click:()=>actions.settings()}},icon('settings-gear'))));
     this.node.append(this.homeBar, this.attemptBar);
@@ -87,8 +91,13 @@ export class FactoryzeMetricsWidget extends BaseWidget {
     this.homeBar.hidden = !state.home; this.attemptBar.hidden = state.home;
     this.chipDot.className = `fz-dot${state.model ? '' : ' fz-off'}`;
     this.chipLabel.textContent = state.model ?? (state.model === null ? 'No model connected' : 'Checking model…');
-    this.task.textContent = state.taskTitle ?? 'Practice task';
-    this.attempt.textContent = state.attempt ? `Attempt ${state.attempt}` : '';
+    this.contestsButton.hidden = !state.contests;
+    this.task.textContent = `${state.contest ? `${state.contest.letter}. ` : ''}${state.taskTitle ?? 'Practice task'}`;
+    this.attempt.textContent = state.contest ? state.contest.title : state.attempt ? `Attempt ${state.attempt}` : '';
+    this.timer.title = state.contest ? 'Time left. Open the contest' : 'Time since this attempt started';
+    this.timer.classList.toggle('fz-timer-contest', !!state.contest);
+    this.attempt.parentElement?.classList.toggle('fz-attempt-contest', !!state.contest);
+    (this.timer as HTMLButtonElement).disabled = !state.contest;
     const limit = state.budgetLimit, used = Math.min(state.weighted, limit || state.weighted), remaining = Math.max(0, limit - state.weighted);
     this.used.textContent = tokens(used); this.limit.textContent = limit ? tokens(limit) : '—';
     this.left.textContent = !limit ? '' : state.status === 'incomplete' ? 'Count incomplete' : remaining ? `${tokens(remaining)} left` : 'Budget used up';
@@ -104,5 +113,9 @@ export class FactoryzeMetricsWidget extends BaseWidget {
     this.renderClock();
   }
 
-  private renderClock(): void { this.clock.textContent = this.metrics.elapsed(); }
+  private renderClock(): void {
+    const contest = this.metrics.snapshot().contest;
+    this.clock.textContent = this.metrics.elapsed();
+    this.timer.classList.toggle('fz-timer-close', !!contest && !contest.over() && contest.remaining() < 5 * 60_000);
+  }
 }

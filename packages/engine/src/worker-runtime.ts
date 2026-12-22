@@ -5,8 +5,8 @@ import {isAbsolute} from 'node:path';
 function file(path:string):Buffer{
  const fd=openSync(path,'r');try{const stat=fstatSync(fd);if(!stat.isFile()||stat.size>65536)throw Error('Invalid worker configuration');return readFileSync(fd);}finally{closeSync(fd);}
 }
-export function workerToken(env:NodeJS.ProcessEnv):string{
- const path=env.FACTORYZE_BROWSER_WORKER_TOKEN_FILE,value=env.FACTORYZE_BROWSER_WORKER_TOKEN;
+export function workerToken(env:NodeJS.ProcessEnv,name='FACTORYZE_BROWSER_WORKER_TOKEN'):string{
+ const path=env[name+'_FILE'],value=env[name];
  if(path&&value)throw Error('Conflicting worker configuration');
  const token=path?file(path).toString('utf8').replace(/\r?\n$/,''):value??'';
  if(!/^[a-f0-9]{64}$/.test(token))throw Error('Invalid worker configuration');return token;

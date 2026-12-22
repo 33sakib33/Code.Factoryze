@@ -24,6 +24,7 @@ import { FactoryzeAgentContribution } from './factoryze-agent-contribution';
 import { FactoryzeMetricsContribution } from './factoryze-metrics-contribution';
 import { FactoryzeHomeWidget } from './factoryze-home-widget';
 import { FactoryzeSettingsWidget } from './factoryze-settings-widget';
+import { FactoryzeContestsWidget } from './factoryze-contests-widget';
 import { WorkbenchMetrics } from './workbench-metrics';
 import { AgentService, agentServicePath } from '../common/agent-service';
 import { TaskService, taskServicePath } from '../common/task-service';
@@ -65,7 +66,7 @@ export default new ContainerModule(bind => {
         setBudget: limit => solo.setBudget(limit),
         usageIssues: () => tasks.usageIssues(root()),
         reconcile: input => tasks.reconcileUsage(root(), input),
-        isLab:()=>solo.isLabAttempt(),
+        isLab:()=>solo.isLabAttempt(),isContest:()=>solo.isContestAttempt(),
         labStatus:()=>root()?tasks.labStatus(root()):Promise.resolve(null),
       }, async () => tasks.agentReady(root()));
       widget.connect(WebSocketConnectionProvider.createProxy<AgentService>(ctx.container, agentServicePath, widget));
@@ -75,6 +76,8 @@ export default new ContainerModule(bind => {
   bindViewContribution(bind, FactoryzeAgentContribution);
   bind(WidgetFactory).toDynamicValue(ctx => ({ id: FactoryzeHomeWidget.ID, createWidget: () =>
     new FactoryzeHomeWidget(ctx.container.get(TaskService), ctx.container.get(FactoryzeSoloContribution).homeActions()) })).inSingletonScope();
+  bind(WidgetFactory).toDynamicValue(ctx => ({ id: FactoryzeContestsWidget.ID, createWidget: () =>
+    new FactoryzeContestsWidget(ctx.container.get(TaskService), ctx.container.get(FactoryzeSoloContribution).contestActions()) })).inSingletonScope();
   bind(WidgetFactory).toDynamicValue(ctx => ({ id: FactoryzeSettingsWidget.ID, createWidget: () =>
     new FactoryzeSettingsWidget(ctx.container.get(TaskService), () => ctx.container.get(FactoryzeSoloContribution).settingsBack(), ctx.container.get(AppearanceController)) })).inSingletonScope();
 });

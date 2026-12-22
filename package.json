@@ -19,6 +19,7 @@
     "docker:check": "node --experimental-strip-types packages/engine/scripts/check-docker.mjs",
     "browser:check-worker": "node --experimental-strip-types packages/server/scripts/browser-check-worker.mjs",
     "browser:queue-worker": "node --experimental-strip-types packages/server/scripts/browser-queue-worker.mjs",
+    "contest:judge": "node --experimental-strip-types packages/server/scripts/contest-judge.mjs",
     "browser:check": "node --experimental-strip-types packages/engine/scripts/check-browser-worker.mjs",
     "problem:check": "node --experimental-strip-types packages/engine/scripts/check-problem.mjs",
     "build:app": "pnpm --filter @factoryze/app-core build && pnpm --filter @factoryze/app build",

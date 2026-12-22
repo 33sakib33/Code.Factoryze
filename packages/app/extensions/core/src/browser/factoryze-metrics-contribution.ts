@@ -29,6 +29,7 @@ export class FactoryzeMetricsContribution implements FrontendApplicationContribu
       });
       this.widget = new FactoryzeMetricsWidget(this.metrics, panes, {
         home: () => { void this.commands.executeCommand('factoryze.home'); },
+        contests: () => { void this.commands.executeCommand('factoryze.contests'); },
         settings: () => { void this.commands.executeCommand('factoryze.settings'); },
         runTests: () => { void this.commands.executeCommand('factoryze.tests.run'); },
         submit: () => { void this.commands.executeCommand('factoryze.attempt.submit'); },

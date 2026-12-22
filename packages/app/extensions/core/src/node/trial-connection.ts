@@ -1,7 +1,7 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { TrialClient, TrialError, type HostedTask, type ResultSubmission } from '@factoryze/engine/trial-client';
 import type { SoloSettings } from '@factoryze/engine/solo';
-import { desktopResultShareInputSchema, desktopResultShareStateSchema, trialAccountViewSchema, type DesktopResultInput, type DesktopResultShareInput, type DesktopResultShareState, type TrialAccountView, type ModelSettingsView } from '@factoryze/protocol';
+import { desktopResultShareInputSchema, desktopResultShareStateSchema, trialAccountViewSchema, type DesktopResultInput, type DesktopResultShareInput, type DesktopResultShareState, type LabFile, type TrialAccountView, type ModelSettingsView } from '@factoryze/protocol';
 
 /**
  * What is known about trial credits without opening the system credential store: the person's choices and whether a sign-in is saved.
@@ -92,6 +92,19 @@ export class TrialConnectionStore {
  async hostedTaskTopics(){return this.client.publicTaskTopics();}
  async hostedTask(id:string){return this.client.publicTask(id);}
  async downloadHostedTask(task:HostedTask,destination:string){const r=await this.requireSession();await this.client.downloadTask(r.sessionToken,task,destination);}
+ /** Contests can be browsed signed out. A sign-in that just expired falls back to the public view. */
+ private async optionalSession():Promise<string|undefined>{return this.requireSession().then(r=>r.sessionToken,()=>undefined);}
+ private async withPublicFallback<T>(load:(token?:string)=>Promise<T>):Promise<T>{
+  const token=await this.optionalSession();
+  try{return await load(token);}catch(error){if(token&&error instanceof TrialError&&error.code==='authentication_required')return load();throw error;}
+ }
+ contests(){return this.withPublicFallback(token=>this.client.contests(token));}
+ contest(id:string){return this.withPublicFallback(token=>this.client.contest(id,token));}
+ async joinContest(id:string,name:string,code:string){await this.client.joinContest((await this.requireSession()).sessionToken,id,name,code);}
+ async leaveContest(id:string){await this.client.leaveContest((await this.requireSession()).sessionToken,id);}
+ async openContestProblem(id:string,letter:string){return this.client.openContestProblem((await this.requireSession()).sessionToken,id,letter);}
+ async submitContest(id:string,letter:string,files:LabFile[]){return this.client.submitContest((await this.requireSession()).sessionToken,id,letter,{requestId:randomUUID(),files});}
+ async contestSubmission(id:string,submission:string){return this.client.contestSubmission((await this.requireSession()).sessionToken,id,submission);}
  /** True only when this device holds an unexpired session for the configured service. No network request is made. */
  async signedIn():Promise<boolean>{return this.requireSession().then(()=>true,()=>false);}
  /** The public site is served from the same origin as the desktop service, so its leaderboard follows FACTORYZE_TRIAL_URL. */

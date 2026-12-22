@@ -11,8 +11,8 @@ const field = (label: string, control: HTMLElement, help?: string): HTMLLabelEle
   return el('label', { class: 'fz-field' }, el('span', { text: label }), control, help ? el('small', { text: help }) : null);
 };
 const input = (value: string, type = 'text'): HTMLInputElement => { const node = el('input', { class: 'fz-input', type }); node.value = value; return node; };
-type Step = { node: HTMLLIElement; set(state: 'todo' | 'doing' | 'done' | 'failed', label?: string): void };
-function steps(labels: string[]): { list: HTMLOListElement; items: Step[] } {
+export type Step = { node: HTMLLIElement; set(state: 'todo' | 'doing' | 'done' | 'failed', label?: string): void };
+export function steps(labels: string[]): { list: HTMLOListElement; items: Step[] } {
   const list = el('ol', { class: 'fz-steps', aria: { live: 'polite' } });
   const items = labels.map(label => {
     const text = el('span', { text: label }), node = el('li', { class: 'fz-todo' }, el('span', { class: 'fz-mark' }), text);

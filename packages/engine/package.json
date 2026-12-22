@@ -42,7 +42,8 @@
     "./docker-grader": "./src/docker-grader.ts",
     "./browser-checks": "./src/browser-checks.ts",
     "./browser-check-input": "./src/browser-check-input.ts",
-    "./browser-queue": "./src/browser-queue.ts"
+    "./browser-queue": "./src/browser-queue.ts",
+    "./contest-judge": "./src/contest-judge.ts"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.85",

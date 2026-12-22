@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { rm, writeFile } from 'node:fs/promises';
-import { desktopResultInputSchema, desktopResultResponseSchema, taskPackSchema, trialAccountSchema, trialModelSchema,
- type DesktopResultInput, type DesktopResultResponse, type TaskPack, type TrialModel } from '@factoryze/protocol';
+import { contestListSchema, contestOpenSchema, contestSubmissionSchema, contestSubmitSchema, contestViewSchema, desktopResultInputSchema, desktopResultResponseSchema, taskPackSchema, trialAccountSchema, trialModelSchema,
+ type ContestOpen, type ContestSubmission, type ContestView, type LabFile, type DesktopResultInput, type DesktopResultResponse, type TaskPack, type TrialModel } from '@factoryze/protocol';
 
 /** A task published by the service's administrators; its archive must match `sha256` exactly. */
 export type HostedTask = TaskPack & { sha256: string; archiveBytes: number };
@@ -20,7 +20,22 @@ const messages: Record<string,string> = {
  token_mismatch: 'The service could not match this attempt\'s token count or model with its own records, so the result was not counted.',
  result_exists: 'A different result was already sent for this attempt.',
  result_limit_reached: 'You have sent the maximum number of results for today. Try again tomorrow.',
- invalid_result: 'The service did not accept this result.'
+ invalid_result: 'The service did not accept this result.',
+ contest_not_found: 'This contest is no longer available.',
+ contest_not_open: 'That is not possible at this point in the contest.',
+ contest_not_joined: 'Join the contest first.',
+ contest_name_taken: 'Another player already uses this name. Choose a different one.',
+ contest_wrong_code: 'That access code is not right.',
+ contest_full: 'This contest is full.',
+ contest_already_solved: 'You already solved this problem.',
+ contest_submission_pending: 'Your last submission is still being judged. Wait for its verdict.',
+ contest_submission_limit: 'You have used all submissions for this problem.',
+ contest_problem_not_opened: 'Open the problem from the contest before you submit it.',
+ contest_player_removed: 'The organizer removed you from this contest.',
+ contest_request_reused: 'Submit again to send your latest files.',
+ contest_agent_running: 'The agent is still working. Wait for it to finish or press Stop, then submit.',
+ contest_invalid_name: 'Use a name of 2 to 30 characters without an @ sign.',
+ contest_invalid_files: 'The service did not accept these files. Keep the project under 200 files and 1.5 MB.'
 };
 export class TrialError extends Error { readonly code:string; readonly status?:number; constructor(code:string,status?:number) { super(messages[code] ?? 'The trial service is unavailable. Try again later.'); this.code=code; this.status=status; } }
 /** Outcome of sending one hosted result. `unavailable` covers 404/503, other 5xx and network failures, which are shown quietly. */
@@ -31,12 +46,14 @@ export function trialOrigin(value: string): string {
   (url.protocol!=='https:' && !(url.protocol==='http:'&&['127.0.0.1','localhost','[::1]'].includes(url.hostname)))) throw new Error('Trial service must use HTTPS (loopback HTTP is allowed for development).');
  return url.origin;
 }
+function contestID(id:string):string{if(!/^[a-z][a-z0-9-]{2,59}$/.test(id))throw new TrialError('contest_not_found');return id;}
+function contestLetter(letter:string):string{if(!/^[A-H]$/.test(letter))throw new TrialError('contest_not_found');return letter;}
 export class TrialClient {
  readonly origin: string; private readonly fetcher:typeof fetch;
  constructor(origin:string,fetcher:typeof fetch=fetch){this.origin=trialOrigin(origin);this.fetcher=fetcher;}
- async call(path: string, token?: string, body?: unknown, signal?: AbortSignal, maxBytes = 65536, method?:'GET'|'POST'|'DELETE'): Promise<Record<string,any>> {
+ async call(path: string, token?: string, body?: unknown, signal?: AbortSignal, maxBytes = 65536, method?:'GET'|'POST'|'DELETE', timeoutMs = 15000): Promise<Record<string,any>> {
   const res=await this.fetcher(`${this.origin}/api/desktop${path}`,{method:method??(body===undefined?'GET':'POST'),redirect:'error',
-   signal:AbortSignal.any([...(signal?[signal]:[]),AbortSignal.timeout(15000)]),
+   signal:AbortSignal.any([...(signal?[signal]:[]),AbortSignal.timeout(timeoutMs)]),
    headers:{'X-Factoryze-Desktop':'1',...(token?{Authorization:`Bearer ${token}`} : {}),...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)}).catch(()=>{throw new TrialError('service_unavailable');});
   const reader=res.body?.getReader();let raw='';let bytes=0;const decoder=new TextDecoder();
   try {if(reader)for(;;){const {done,value}=await reader.read();if(done)break;bytes+=value.byteLength;if(bytes>maxBytes)throw new TrialError('service_unavailable');raw+=decoder.decode(value,{stream:true});}raw+=decoder.decode();}
@@ -54,6 +71,43 @@ export class TrialClient {
   if(typeof r.inferenceEnabled!=='boolean'||typeof r.programEnabled!=='boolean'||!Number.isFinite(Date.parse(r.sessionExpiresAt)))throw new TrialError('service_unavailable');
   return {account:trialAccountSchema.parse(r.account),creditRequested:r.creditRequested===true,models,sessionExpiresAt:r.sessionExpiresAt as string,inferenceEnabled:r.inferenceEnabled,programEnabled:r.programEnabled,
    maxRequestBytes:Math.min(65536,Number(r.maxRequestBytes)||65536),maxMessages:Math.min(128,Number(r.maxMessages)||128),maxTools:Math.min(32,Number(r.maxTools)||32)};
+ }
+ /** Contests, or null when this service does not offer them. Signed out, the public list has no `joined`. */
+ async contests(token?:string) {
+  const reply=await this.contestReply(()=>token?this.call('/contests',token,undefined,undefined,1_048_576):this.publicCatalog('/api/contests',1_048_576));
+  return reply&&this.contestParse(contestListSchema,reply);
+ }
+ async contest(id:string,token?:string):Promise<ContestView> {
+  const path=`/contests/${contestID(id)}`;
+  if(token)return this.contestParse(contestViewSchema,await this.call(path,token,undefined,undefined,4_194_304));
+  const [main,standings]=await Promise.all([this.publicCatalog(`/api${path}`,1_048_576),this.publicCatalog(`/api${path}/standings`,4_194_304)]).catch(error=>{
+   throw error instanceof TrialError&&error.status===404?new TrialError('contest_not_found',404):error;});
+  return this.contestParse(contestViewSchema,{...main,player:null,standings});
+ }
+ async joinContest(token:string,id:string,name:string,code:string):Promise<void> {await this.call(`/contests/${contestID(id)}/join`,token,{name,code},undefined,4_194_304);}
+ async leaveContest(token:string,id:string):Promise<void> {await this.call(`/contests/${contestID(id)}/leave`,token,{},undefined,4_194_304);}
+ async openContestProblem(token:string,id:string,letter:string):Promise<ContestOpen> {
+  return this.contestParse(contestOpenSchema,await this.call(`/contests/${contestID(id)}/problems/${contestLetter(letter)}/open`,token,{},undefined,4_194_304,'POST',60000));
+ }
+ /** Safe to repeat: the service records one submission per request id. */
+ async submitContest(token:string,id:string,letter:string,input:{requestId:string;files:LabFile[]},retryMs=1500):Promise<ContestSubmission> {
+  const body=contestSubmitSchema.parse(input);
+  for(let attempt=0;;attempt++){
+   try{return this.contestParse(contestSubmissionSchema,(await this.call(`/contests/${contestID(id)}/problems/${contestLetter(letter)}/submit`,token,body,undefined,262_144,'POST',30000)).submission);}
+   catch(error){if(attempt>=2||!(error instanceof TrialError)||(error.status!==undefined&&error.status<500))throw error;}
+   await new Promise(resolve=>setTimeout(resolve,retryMs));
+  }
+ }
+ async contestSubmission(token:string,id:string,submission:string):Promise<{submission:ContestSubmission;judgeOnline:boolean}> {
+  if(!/^[a-f0-9]{24}$/.test(submission))throw new TrialError('contest_not_found');
+  const reply=await this.call(`/contests/${contestID(id)}/submissions/${submission}`,token,undefined,undefined,262_144);
+  return {submission:this.contestParse(contestSubmissionSchema,reply.submission),judgeOnline:reply.judgeOnline===true};
+ }
+ private async contestReply(load:()=>Promise<Record<string,any>>) {
+  try{return await load();}catch(error){if(error instanceof TrialError&&error.status===404)return null;throw error;}
+ }
+ private contestParse<T>(schema:{safeParse(value:unknown):{success:true;data:T}|{success:false}},value:unknown):T {
+  const parsed=schema.safeParse(value);if(!parsed.success)throw new TrialError('service_unavailable');return parsed.data;
  }
  /** Enabled hosted tasks for a signed-in account. Malformed entries are skipped rather than trusted. */
  async tasks(token:string):Promise<HostedTask[]> {
@@ -90,7 +144,7 @@ export class TrialClient {
  }
  private async publicCatalog(path:string,maxBytes:number):Promise<Record<string,any>> {
   const response=await this.fetcher(`${this.origin}${path}`,{redirect:'error',signal:AbortSignal.timeout(15000)}).catch(()=>{throw new TrialError('service_unavailable');});
-  if(!response.ok){await response.body?.cancel().catch(()=>{});throw new TrialError(response.status===404?'hosted_task_unavailable':'service_unavailable');}
+  if(!response.ok){await response.body?.cancel().catch(()=>{});throw new TrialError(response.status===404?'hosted_task_unavailable':'service_unavailable',response.status);}
   const reader=response.body?.getReader(),decoder=new TextDecoder();let raw='',bytes=0;
   try{if(reader)for(;;){const {done,value}=await reader.read();if(done)break;bytes+=value.byteLength;if(bytes>maxBytes)throw new TrialError('service_unavailable');raw+=decoder.decode(value,{stream:true});}raw+=decoder.decode();}
   finally{await reader?.cancel().catch(()=>{});reader?.releaseLock();}

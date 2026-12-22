@@ -59,7 +59,33 @@ export class TaskBackendService implements TaskService {
   labSubmit(workspace:string){return this.modelSettings.lab.submit(workspace);}
   refreshLabs(){return this.modelSettings.lab.refreshAll();}
   async labEvent(workspace:string,kind:'paste'|'focus_lost',count:number){if(this.modelSettings.lab.has(workspace))this.modelSettings.lab.queueEvent(workspace,kind,count);}
-  async agentReady(workspace:string){return this.modelSettings.lab.has(workspace)?this.modelSettings.lab.ready(workspace):isModelConfigured(await this.modelSettings.load());}
+  contests(){return this.modelSettings.trial.contests();}
+  contest(id:string){return this.modelSettings.trial.contest(id);}
+  async contestReadiness(){
+    if(!await this.modelSettings.trial.signedIn())return {signedIn:false,agent:false};
+    const settings=await this.modelSettings.trial.settings().catch(()=>null);
+    return {signedIn:true,agent:Boolean(settings?.hasKey),...(settings?.hasKey?{model:settings.model}:{})};
+  }
+  async joinContest(id:string,name:string,code:string){await this.modelSettings.trial.joinContest(id,name,code);return this.contest(id);}
+  async leaveContest(id:string){await this.modelSettings.trial.leaveContest(id);return this.contest(id);}
+  async startContestProblem(id:string,letter:string){
+    const problem=await this.modelSettings.trial.openContestProblem(id,letter);
+    return getSoloEngine().startContestProblem(problem,process.env.FACTORYZE_PRACTICE_SESSIONS_DIR ?? join(homedir(), 'Factoryze Practice'));
+  }
+  private async contestOf(workspace:string){const contest=await getSoloEngine().contestAttempt(workspace);if(!contest)throw new Error('This attempt is not part of a contest.');return contest;}
+  async resetContestProblem(workspace:string){
+    const contest=await this.contestOf(workspace);
+    return getSoloEngine().resetContestProblem(workspace,await this.modelSettings.trial.openContestProblem(contest.id,contest.letter));
+  }
+  async submitContestProblem(workspace:string){
+    const contest=await this.contestOf(workspace);
+    return this.modelSettings.trial.submitContest(contest.id,contest.letter,await getSoloEngine().contestFiles(workspace));
+  }
+  contestSubmission(contest:string,submission:string){return this.modelSettings.trial.contestSubmission(contest,submission);}
+  async agentReady(workspace:string){
+    if(!this.modelSettings.lab.has(workspace)&&await getSoloEngine().contestAttempt(workspace))return (await this.contestReadiness()).agent;
+    return this.modelSettings.lab.has(workspace)?this.modelSettings.lab.ready(workspace):isModelConfigured(await this.modelSettings.load());
+  }
   async attempts() { return [...await getSoloEngine().listAttempts(taskRoot(), await this.defaultBudget()),...this.modelSettings.lab.attempts()]; }
   async reports() { return [...await getSoloEngine().listReports(taskRoot()),...this.modelSettings.lab.reportSummaries()].sort((a,b)=>b.submittedAt.localeCompare(a.submittedAt)); }
   report(workspace: string, submission: number) { return this.modelSettings.lab.has(workspace)?Promise.resolve(this.modelSettings.lab.report(workspace,submission)):getSoloEngine().report(workspace, submission); }

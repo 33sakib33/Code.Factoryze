@@ -101,8 +101,13 @@ export const usageTotalsSchema = z.strictObject({
 });
 export type UsageTotals = z.infer<typeof usageTotalsSchema>;
 
+export const contestAttemptSchema = z.strictObject({ id: identifier, title: z.string().min(1), letter: z.string().regex(/^[A-H]$/),
+  startsAt: z.iso.datetime(), endsAt: z.iso.datetime() });
+export type ContestAttempt = z.infer<typeof contestAttemptSchema>;
 export const practiceWorkspaceSchema = z.strictObject({ workspace: z.string().min(1), task: taskPackSchema,
   lab: z.strictObject({ id: identifier, studentId: z.string().min(1), state: z.enum(['open', 'closed']), closesAt: z.iso.datetime(), model: z.string().min(1) }).optional(),
+  /** Set only for a problem of an online contest. The server owns its clock, budget, hidden checks and token count. */
+  contest: contestAttemptSchema.optional(),
   budgetTokens: z.number().int().positive().optional(), usage: z.array(usageTotalsSchema).optional(), budgetOverride: z.number().int().positive().nullable().optional() });
 export type PracticeWorkspace = z.infer<typeof practiceWorkspaceSchema>;
 export const workspaceUsageSchema = z.strictObject({
@@ -256,7 +261,9 @@ export const attemptSummarySchema = z.strictObject({
   status: z.enum(['ready', 'exhausted', 'incomplete']), submissions: z.number().int().nonnegative(),
   latest: z.strictObject({ passed: z.number().int().nonnegative(), total: z.number().int().positive(), submittedAt: z.iso.datetime() }).optional(),
   /** Set only for lab attempts, so Practice tasks can leave them out. */
-  lab: identifier.optional()
+  lab: identifier.optional(),
+  /** Set only for contest problems, for the same reason. */
+  contest: contestAttemptSchema.optional()
 });
 export type AttemptSummary = z.infer<typeof attemptSummarySchema>;
 export const reportSummarySchema = z.strictObject({
@@ -309,6 +316,9 @@ export const gatewayErrorMessages = {
   trial_rate_limited: 'The trial service is busy or has reached its request limit. Wait before trying again.',
   trial_request_conflict: 'This trial request was already admitted. It will not be sent again; review your balance before continuing.',
   budget_exhausted: 'The task token budget is exhausted. Stop the agent and increase the task budget in Configuration to continue; tokens already used are retained.',
+  contest_budget_exhausted: 'You used the whole token budget for this problem. You can still edit, test and submit.',
+  contest_not_open: 'The contest is not running right now, so the agent is unavailable for this problem.',
+  contest_not_joined: 'Join the contest before using the agent on its problems.',
   accounting_incomplete: 'Token accounting is incomplete. Reconcile usage before sending another prompt.',
   provider_model_not_found: 'The provider could not find this model or endpoint. Check the model ID and base URL in Configuration, or refresh and select an available OpenCode model.',
   provider_data_policy: 'OpenRouter could not route this model under your account data policy. Review OpenRouter Settings → Privacy and provider restrictions, or choose a model allowed by your current settings.',
@@ -511,3 +521,47 @@ export type GradingProvenance=z.infer<typeof gradingProvenanceSchema>;
 export const labGradingStatusSchema=z.strictObject({protocol:z.literal(1),lab:identifier,
   submissions:z.array(labSubmissionSchema.extend({studentId:labStudentIdSchema,provenance:gradingProvenanceSchema.optional()}))});
 export type LabGradingStatus=z.infer<typeof labGradingStatusSchema>;
+
+/* ---------- Online contests ---------- */
+// Replies from the service. Unknown fields are dropped, so an older app keeps working when the service adds one.
+const contestLetter = z.string().regex(/^[A-H]$/);
+const serverDate = z.string().refine(value => Number.isFinite(Date.parse(value)), 'Invalid date');
+export const contestPhaseSchema = z.enum(['upcoming', 'live', 'ended', 'cancelled']);
+export type ContestPhase = z.infer<typeof contestPhaseSchema>;
+export const contestSummarySchema = z.object({ id: identifier, title: z.string().min(1), description: z.string(), startsAt: serverDate, endsAt: serverDate,
+  phase: contestPhaseSchema, problemCount: count, players: count, access: z.enum(['open', 'code']), joined: z.boolean().optional() });
+export type ContestSummary = z.infer<typeof contestSummarySchema>;
+export const contestProblemSchema = z.object({ letter: contestLetter, title: z.string().min(1), brief: z.string(), topics: z.array(z.string()), budgetTokens: z.number().int().positive(),
+  timeHintMinutes: count, wasPublic: z.boolean(), solved: count, tried: count, practiceTaskId: identifier.optional() });
+export type ContestProblem = z.infer<typeof contestProblemSchema>;
+export const contestDetailSchema = contestSummarySchema.extend({ problems: z.array(contestProblemSchema), final: z.boolean(), judgeOnline: z.boolean().optional(),
+  rules: z.object({ wrongTokens: count, maxSubmissions: count }) });
+export type ContestDetail = z.infer<typeof contestDetailSchema>;
+export const contestCellSchema = z.object({ letter: contestLetter, solved: z.boolean(), wrong: count, pending: z.boolean(), tokens: count, seconds: count, first: z.boolean() });
+export const contestRowSchema = z.object({ rank: count, name: z.string(), solved: count, tokens: count, seconds: count, cells: z.array(contestCellSchema) });
+export type ContestRow = z.infer<typeof contestRowSchema>;
+export const contestBoardSchema = z.object({ phase: contestPhaseSchema, final: z.boolean(), waiting: count, players: count.optional(), problems: z.array(contestLetter),
+  rows: z.array(contestRowSchema), you: contestRowSchema.nullable().optional() });
+export type ContestBoard = z.infer<typeof contestBoardSchema>;
+export const contestSubmissionSchema = z.object({ id: z.string().regex(/^[a-f0-9]{24}$/), letter: contestLetter, number: z.number().int().positive(),
+  state: z.enum(['queued', 'judging', 'accepted', 'rejected', 'error']), submittedAt: serverDate, tokens: count, passed: count.optional(), total: count.optional(),
+  checks: z.array(hiddenCheckSchema).optional() });
+export type ContestSubmission = z.infer<typeof contestSubmissionSchema>;
+export const contestPlayerSchema = z.object({ joined: z.boolean(), removed: z.boolean(), name: z.string(),
+  problems: z.array(z.object({ letter: contestLetter, solved: z.boolean(), pending: z.boolean(), wrong: count, submissions: count, tokens: count })), submissions: z.array(contestSubmissionSchema) });
+export type ContestPlayer = z.infer<typeof contestPlayerSchema>;
+export const contestListSchema = z.object({ serverTime: serverDate, contests: z.array(contestSummarySchema) });
+/** `player` is null while signed out. */
+export const contestViewSchema = z.object({ serverTime: serverDate, contest: contestDetailSchema, player: contestPlayerSchema.nullable(), standings: contestBoardSchema });
+export type ContestView = z.infer<typeof contestViewSchema>;
+export const contestOpenSchema = z.object({ serverTime: serverDate, contest: z.object({ id: identifier, title: z.string().min(1), startsAt: serverDate, endsAt: serverDate }),
+  letter: contestLetter, task: taskPackSchema, files: z.array(labFileSchema).min(1).max(200) });
+export type ContestOpen = z.infer<typeof contestOpenSchema>;
+export const contestSubmitSchema = z.strictObject({ requestId: z.string().regex(/^[A-Za-z0-9_-]{8,100}$/), files: z.array(labFileSchema).min(1).max(200) });
+export const contestJudgeJobSchema = z.strictObject({ submissionId: z.string().regex(/^[a-f0-9]{24}$/), leaseToken: z.string().min(16).max(200), minimumPython: taskPackSchema.shape.minimumPython,
+  files: z.array(labFileSchema).min(1).max(200), hidden: z.array(labFileSchema).min(1).max(200) });
+export type ContestJudgeJob = z.infer<typeof contestJudgeJobSchema>;
+export const contestVerdictSchema = z.strictObject({ passed: count, total: z.number().int().positive(), image: z.string().regex(/^sha256:[a-f0-9]{64}$/), python: z.string().regex(/^3\.\d+\.\d+$/),
+  checks: z.array(z.strictObject({ name: z.string().regex(/^test_[A-Za-z0-9_]+$/).max(200), passed: z.boolean(), message: z.string().min(1).max(200).optional() })).min(1).max(200) })
+  .refine(value => value.total === value.checks.length && value.passed === value.checks.filter(check => check.passed).length, 'Totals must match the checks');
+export type ContestVerdict = z.infer<typeof contestVerdictSchema>;

@@ -2,11 +2,11 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { chmodSync, mkdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { realpath, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, stat } from 'node:fs/promises';
 import { labConfigSchema, gatewayConnectionSchema, providerApi, providerBaseURL, practiceReportSchema, practiceWorkspaceSchema, factoryzePublicModelMessage, executionPinSchema, temperatureSchema,
   promptAssessmentSchema, attemptSummarySchema, reportSummarySchema, type AttemptSummary, type ReportSummary, type PromptAssessment, type JudgeVerdict, type Reconciliation,
   type BaselineComparison, type GatewayConnection, type LabConfig, type UsageTotals, type FactoryzeEvent, type WorkspaceUsage,
-  type DesktopResultInput, type HostedResultView, type PracticeReport } from '@factoryze/protocol';
+  type DesktopResultInput, type HostedResultView, type PracticeReport, type ContestOpen, type ContestAttempt } from '@factoryze/protocol';
 import { createGateway } from '#gateway';
 import { HttpProvider, type ProviderConfig } from '#provider';
 import { TrialProvider } from '#trial-provider';
@@ -15,6 +15,8 @@ import { startPracticeTask, listPracticeTasks } from '#tasks';
 import { importTaskPack, readTaskPack } from '#task-import';
 import { HostedAttemptStore, DEFAULT_BUDGET_TOKENS, hostedResultFacts, solutionFiles, type HostedAttempt } from './hosted-results.ts';
 import { restoreTestFiles, testFilesUnchanged } from './test-files.ts';
+import { ContestAttemptStore, contestFiles, restoreStarter } from './contest-attempts.ts';
+import { materializeLabFiles } from './lab-files.ts';
 export type { HostedAttempt } from './hosted-results.ts';
 import { preparePythonEnvironment, findPython } from '#python';
 import { gradePracticeTask, runPracticeTests } from '#grader';
@@ -68,6 +70,7 @@ export class SoloEngine {
     preparePython?: (workspace: string, minimum: string) => Promise<unknown>; grade?: typeof gradePracticeTask; judge?: JudgeRunner };
   private readonly store: UsageStore;
   private readonly hosted: HostedAttemptStore;
+  private readonly contests: ContestAttemptStore;
   private readonly sessions = new Set<MeteredSession>();
   private closed = false;
   private packageIndex?: ReturnType<typeof startPackageIndex>;
@@ -79,6 +82,7 @@ export class SoloEngine {
     this.store = new UsageStore(file);
     chmodSync(file, 0o600);
     this.hosted = new HostedAttemptStore(join(options.dataDir, 'hosted-attempts.json'));
+    this.contests = new ContestAttemptStore(join(options.dataDir, 'contest-attempts.json'));
   }
   async startTask(packRoot: string, taskId: string, workspacesRoot: string) {
     const prepare = this.options.preparePython ?? preparePythonEnvironment;
@@ -105,6 +109,44 @@ export class SoloEngine {
       taskId: imported.task.id, packSha256: hosted.sha256, archiveBytes: hosted.archiveBytes,
       budgetTokens: imported.task.budgetTokens ?? DEFAULT_BUDGET_TOKENS, tests: imported.tests });
     return started;
+  }
+  /** Opens a contest problem. One problem has one workspace on this computer, so opening it again returns to the same files. */
+  async startContestProblem(open: ContestOpen, workspacesRoot: string): Promise<{ task: ContestOpen['task']; workspace: string; contest: ContestAttempt }> {
+    const contest: ContestAttempt = { id: open.contest.id, title: open.contest.title, letter: open.letter,
+      startsAt: new Date(open.contest.startsAt).toISOString(), endsAt: new Date(open.contest.endsAt).toISOString() };
+    for (const [workspace, saved] of Object.entries(await this.contests.all())) {
+      if (saved.id !== contest.id || saved.letter !== contest.letter || !(await stat(workspace).catch(() => undefined))?.isDirectory()) continue;
+      // The organizer may have moved the end since this was opened.
+      await this.contests.add(workspace, contest);
+      return { task: open.task, workspace, contest };
+    }
+    await mkdir(workspacesRoot, { recursive: true });
+    const folder = await mkdtemp(join(workspacesRoot, `${open.task.id}-`));
+    try {
+      materializeLabFiles(folder, open.files);
+      await (this.options.preparePython ?? preparePythonEnvironment)(folder, open.task.minimumPython);
+      const workspace = await realpath(folder);
+      // Recorded as a contest first: a crash in between must never leave a contest folder that looks like practice.
+      await this.contests.add(workspace, contest);
+      this.store.registerWorkspace(workspace, this.options.userId, open.task.id, undefined, open.task);
+      await this.environment(workspace);
+      return { task: open.task, workspace, contest };
+    } catch (error) { await rm(folder, { recursive: true, force: true }); throw error; }
+  }
+  /** The contest a workspace belongs to, or undefined for every other attempt. */
+  async contestAttempt(workspace: string): Promise<ContestAttempt | undefined> {
+    const resolved = await realpath(workspace).catch(() => undefined);
+    return resolved ? (await this.contests.all())[resolved] : undefined;
+  }
+  async contestFiles(workspace: string) {
+    if (!await this.contestAttempt(workspace)) throw new Error('This attempt is not part of a contest.');
+    return contestFiles(await realpath(workspace));
+  }
+  /** Puts a contest problem's starter files back and keeps the current ones in a backup folder. Tokens stay counted. */
+  async resetContestProblem(workspace: string, open: ContestOpen): Promise<string> {
+    const contest = await this.contestAttempt(workspace);
+    if (!contest || contest.id !== open.contest.id || contest.letter !== open.letter) throw new Error('This attempt is not part of that contest problem.');
+    return restoreStarter(await realpath(workspace), open.files);
   }
   /** The hosted record for an attempt, or undefined for bundled, imported and older attempts. */
   async hostedAttempt(workspace: string): Promise<HostedAttempt | undefined> {
@@ -164,12 +206,14 @@ export class SoloEngine {
   async setTaskBudget(workspace: string, limit: number | null, defaultLimit = 100_000) {
     if (this.sessions.size) throw new Error('Stop the agent session before changing the task budget');
     const resolved = realpathSync.native(workspace);
+    if (await this.contestAttempt(resolved)) throw new Error('The contest sets this budget.');
     const source = this.store.workspace(resolved, this.options.userId);
     this.store.setBudgetOverride(resolved, this.options.userId, limit, source.task?.budgetTokens ?? defaultLimit);
   }
   async submitTask(packRoot: string, workspace: string, scoringEnabled?: boolean) {
     if (this.closed) throw new Error('Engine is closed');
     const resolved = await realpath(workspace);
+    if (await this.contestAttempt(resolved)) throw new Error('Contest problems are judged by the contest server.');
     const { taskId, packRoot: sourceRoot } = this.store.workspace(resolved, this.options.userId);
     packRoot = sourceRoot ?? packRoot;
     const python = join(resolved, '.venv', process.platform === 'win32' ? 'Scripts' : 'bin',
@@ -221,7 +265,8 @@ export class SoloEngine {
     if (!task) throw new Error('This practice task is no longer installed');
     await this.environment(resolved);
     const budgetOverride = this.store.budgetOverride(this.options.userId, source.taskId);
-    return practiceWorkspaceSchema.parse({ workspace: resolved, task, budgetTokens: budgetOverride ?? task.budgetTokens ?? defaultLimit, budgetOverride, usage: this.store.usageForWorkspace(resolved, this.options.userId) });
+    const contest = await this.contestAttempt(resolved);
+    return practiceWorkspaceSchema.parse({ workspace: resolved, task, ...(contest ? { contest } : {}), budgetTokens: budgetOverride ?? task.budgetTokens ?? defaultLimit, budgetOverride, usage: this.store.usageForWorkspace(resolved, this.options.userId) });
   }
   async runTests(workspace: string) {
     if (this.closed) throw new Error('Engine is closed');
@@ -241,7 +286,7 @@ export class SoloEngine {
   async listAttempts(packRoot: string, defaultLimit = 100_000): Promise<AttemptSummary[]> {
     if (this.closed) throw new Error('Engine is closed');
     const counts = new Map<string, number>();
-    const attempts: AttemptSummary[] = [];
+    const attempts: AttemptSummary[] = [], contests = await this.contests.all();
     for (const row of this.store.workspaces(this.options.userId)) {
       const attempt = (counts.get(row.taskId) ?? 0) + 1; counts.set(row.taskId, attempt);
       const info = await stat(row.workspace).catch(() => undefined);
@@ -257,7 +302,7 @@ export class SoloEngine {
       const lastActivityAt = [startedAt, this.store.lastActivity(row.workspace), latest?.submittedAt].filter((at): at is string => !!at).sort().at(-1)!;
       attempts.push(attemptSummarySchema.parse({ workspace: row.workspace, taskId: row.taskId, title: task.title, attempt, startedAt, lastActivityAt,
         weighted, budgetLimit, status: usage.some(item => item.status === 'incomplete') ? 'incomplete' : weighted >= budgetLimit ? 'exhausted' : 'ready',
-        submissions: reports.length, ...(latest ? { latest: { ...latest.correctness, submittedAt: latest.submittedAt } } : {}) }));
+        submissions: reports.length, ...(contests[row.workspace] ? { contest: contests[row.workspace] } : {}), ...(latest ? { latest: { ...latest.correctness, submittedAt: latest.submittedAt } } : {}) }));
     }
     return attempts;
   }
@@ -314,6 +359,9 @@ export class SoloEngine {
     const resolved = await realpath(workspace);
     const { taskId, task } = this.store.workspace(resolved, this.options.userId);
     const settings = selectedSettings ?? this.options.settings ?? soloSettings();
+    // Only requests through the service can be counted by it.
+    if (settings.provider.authentication !== 'trial' && await this.contestAttempt(resolved))
+      throw new Error('Contests count tokens on the server, so the agent runs on Factoryze credits here. Choose a trial model in Model connection.');
     if (settings.temperature !== undefined) temperatureSchema.parse(settings.temperature);
     if (settings.provider.authentication === 'opencode-public') throw new Error(factoryzePublicModelMessage);
     const pin = executionPinSchema.parse({ profile: SOLO_PROFILE, model: settings.model, ...(settings.provider.authentication==='trial'?{funding:'trial' as const}:{}),

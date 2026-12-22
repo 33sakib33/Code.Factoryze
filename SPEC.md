@@ -63,6 +63,7 @@ Trials test this.
 
 **Roadmap**
 - **v0:** solo and lab.
+- **Online contests (2026-12-22, off by default):** a hosted form of the lab. The public service owns the clock, budget, hidden checks and token count; the desktop solves with the hosted gateway; a separate Docker judge grades. See [online contests](docs/contests.md).
 - **v1:** hosted.
 - **v2:** hiring, adding lockdown, remote execution (remote-exec), proctoring, SSO and replay.
 

@@ -12,6 +12,7 @@ The Phase 2 lab software is on `main`: [desktop Join lab and IT setup](docs/lab-
 
 Install the current artifact following [INSTALL.md](INSTALL.md). Python 3.11+ is required. The app opens to **Home** and never reopens your last task by itself:
 
+- **Contests** lists live, upcoming and past online contests when the Factoryze service offers them: the same bugs, clock and token budget for everyone, judged by the server. See [online contests](docs/contests.md).
 - **Classroom** offers **Join a lab** and **Refresh lab results**. Lab submissions are saved for isolated grading and instructor release; grading requires an explicitly enabled, verified Docker grader on the server.
 - **Continue** lists your three most recent attempts, with their token use. **Show all attempts** reveals older work, including unsubmitted retired tasks.
 - **Practice tasks** lists bundled tasks and enabled tasks fetched from the Factoryze service. The catalog is searchable and can be refreshed while signed out; sign in under Model connection to download and start a hosted task. **Start** opens a sheet with the brief, a Python check and the attempt's token budget; **Start attempt** sets up a fresh copy of the starter code. **Open task folder…** and **Open task ZIP…** import your own task packs.

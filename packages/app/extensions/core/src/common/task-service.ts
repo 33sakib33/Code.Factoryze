@@ -1,6 +1,6 @@
 import type { RpcServer } from '@theia/core/lib/common/messaging/proxy-factory';
 import type { AttemptSummary, ModelSettingsInput, ModelSettingsView, PracticeReport, PromptUsage, PythonCheck, ReportSummary, TaskPack, UsageIssue,
-  Reconciliation, TrialAccountView, PracticeWorkspace, PublicTestResult,LabDesktopJoin,LabDesktopStatus,LabSubmission,DesktopResultShareState,HostedResultView } from '@factoryze/protocol';
+  Reconciliation, TrialAccountView, PracticeWorkspace, PublicTestResult,LabDesktopJoin,LabDesktopStatus,LabSubmission,DesktopResultShareState,HostedResultView,ContestSummary,ContestView,ContestSubmission } from '@factoryze/protocol';
 
 /** A task in Practice tasks. `hosted` marks one published by the connected Factoryze service rather than bundled. */
 export type PracticeTask = TaskPack & { hosted?: true };
@@ -11,6 +11,9 @@ export type TaskTopicCount = { id: string; count: number };
 export const taskServicePath = '/services/factoryze-tasks';
 export const TaskService = Symbol('TaskService');
 
+/** What a player needs before a contest problem can use the agent. `agent` is false until a trial model with credit is chosen. */
+export type ContestReadiness = { signedIn: boolean; agent: boolean; model?: string };
+
 export interface TaskService extends RpcServer<object> {
   joinLab(input:LabDesktopJoin):Promise<PracticeWorkspace>;
   labStatus(workspace:string):Promise<LabDesktopStatus|null>;
@@ -18,6 +21,18 @@ export interface TaskService extends RpcServer<object> {
   refreshLabs():Promise<void>;
   labEvent(workspace:string,kind:'paste'|'focus_lost',count:number):Promise<void>;
   agentReady(workspace:string):Promise<boolean>;
+  /** Null when the connected service does not offer contests. */
+  contests():Promise<{serverTime:string;contests:ContestSummary[]}|null>;
+  contest(id:string):Promise<ContestView>;
+  contestReadiness():Promise<ContestReadiness>;
+  joinContest(id:string,name:string,code:string):Promise<ContestView>;
+  leaveContest(id:string):Promise<ContestView>;
+  /** Downloads the public files and prepares Python. Opening a problem again returns to the same folder. */
+  startContestProblem(id:string,letter:string):Promise<PracticeWorkspace>;
+  /** Puts the starter files back and returns the name of the backup folder. */
+  resetContestProblem(workspace:string):Promise<string>;
+  submitContestProblem(workspace:string):Promise<ContestSubmission>;
+  contestSubmission(contest:string,submission:string):Promise<{submission:ContestSubmission;judgeOnline:boolean}>;
   list(): Promise<PracticeTask[]>;
   localTasks(): Promise<PracticeTask[]>;
   browseHosted(input: HostedBrowseInput): Promise<HostedBrowsePage>;
