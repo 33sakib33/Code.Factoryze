@@ -289,7 +289,11 @@ export const trialAccountSchema = z.strictObject({ id: z.string(), email: z.stri
 export const trialAccountViewSchema = z.strictObject({ origin: z.url(), selected: z.boolean(), signedIn: z.boolean(),
   sessionExpiresAt: z.string().optional(), account: trialAccountSchema.optional(),
   /** True while the account waits for the project owner to answer a credit request. */
-  creditRequested: z.boolean().optional(), models: z.array(trialModelSchema), selectedModel: z.string().optional(),
+  creditRequested: z.boolean().optional(),
+  /** True when the last request was declined and nothing has happened since. The message is the project owner's own words. */
+  creditDeclined: z.boolean().optional(), creditDeclineMessage: z.string().max(1200).optional(),
+  /** True when some credit is left but less than one model call can cost, so no call would be accepted. */
+  creditTooLow: z.boolean().optional(), models: z.array(trialModelSchema), selectedModel: z.string().optional(),
   programEnabled: z.boolean(), inferenceEnabled: z.boolean(), maxRequestBytes: z.number().int(), maxMessages: z.number().int(), maxTools: z.number().int() });
 export type TrialAccountView = z.infer<typeof trialAccountViewSchema>;
 export const gatewayConnectionSchema = z.strictObject({

@@ -5,7 +5,7 @@ import type { TrialAccountView } from '@factoryze/protocol';
  * so the only thing a person can ever be asked to do here is to request credit.
  */
 export type TrialCreditState = {
-  kind: 'ready' | 'none' | 'waiting' | 'spent' | 'expired' | 'daily' | 'blocked' | 'paused';
+  kind: 'ready' | 'none' | 'waiting' | 'declined' | 'low' | 'spent' | 'expired' | 'daily' | 'blocked' | 'paused';
   /** Short status for the account card. */
   label: string;
   /** One or two sentences saying where things stand and what happens next. */
@@ -22,10 +22,12 @@ export function trialCreditState(view: TrialAccountView): TrialCreditState {
   if (!a) return { kind: 'none', label: 'Not signed in', message: 'Sign in with your email to see your credit.', canUse: false };
   if (a.suspended) return { kind: 'blocked', label: 'Account blocked', message: 'The project owner has blocked this account. Contact them, or use your own API key.', canUse: false };
   const expired = a.claimed && Date.parse(a.expiresAt) <= Date.now();
-  const usable = a.claimed && !expired && a.availableMicro > 0;
+  const usable = a.claimed && !expired && a.availableMicro > 0 && !view.creditTooLow;
   if (!usable) {
     if (view.creditRequested) return { kind: 'waiting', label: 'Waiting for approval', message: 'Request sent. You can close this window; your credit will be here once the project owner approves it. Until then you can work on tasks without the agent, or use your own API key.', canUse: false };
+    if (view.creditDeclined) return { kind: 'declined', label: 'Request declined', message: `The project owner declined your request${view.creditDeclineMessage ? `: “${view.creditDeclineMessage}”` : '.'} You can ask again, or use your own API key.`, canUse: false, request: a.claimed ? 'Request more credit' : 'Request credit' };
     if (!a.claimed) return { kind: 'none', label: 'No credit yet', message: 'Credit is attached to your email, and none is waiting for this address. Ask the project owner for some.', canUse: false, request: 'Request credit' };
+    if (!expired && a.availableMicro > 0) return { kind: 'low', label: 'Not enough credit', message: 'What you have left is less than one model call can cost. You can ask for more, or use your own API key.', canUse: false, request: 'Request more credit' };
     return expired
       ? { kind: 'expired', label: 'Credit expired', message: 'Your trial credit has expired. You can ask for more, or use your own API key.', canUse: false, request: 'Request more credit' }
       : { kind: 'spent', label: 'Credit used up', message: 'You have used all of your trial credit. You can ask for more, or use your own API key.', canUse: false, request: 'Request more credit' };

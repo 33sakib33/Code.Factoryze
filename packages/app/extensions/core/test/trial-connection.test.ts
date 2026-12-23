@@ -9,7 +9,7 @@ function fixture(){
  // "calls" records every use of the system credential store, so a test can prove when it stays closed.
  const values=new Map<string,string>(),calls:string[]=[],preferences=memoryTrialPreferences();
  const credentials={getPassword:async(s:string,a:string)=>{calls.push('get '+s);return values.get(s+':'+a)??null;},setPassword:async(s:string,a:string,v:string)=>{calls.push('set '+s);values.set(s+':'+a,v);},deletePassword:async(s:string,a:string)=>{calls.push('delete '+s);return values.delete(s+':'+a);}};
- const state={issued:0,paused:false,funded:true,revoked:false,offline:false,binding:'',email:'',lastToken:'',requests:[] as string[],asked:false,grantOnRequest:false,notes:[] as string[]};
+ const state={issued:0,paused:false,funded:true,revoked:false,offline:false,binding:'',email:'',lastToken:'',requests:[] as string[],asked:false,declined:'',tooLow:false,grantOnRequest:false,notes:[] as string[]};
  const session='s'.repeat(43);
  const fetcher:typeof fetch=async(url,init)=>{
   if(state.offline)throw new Error('synthetic network outage');
@@ -21,7 +21,7 @@ function fixture(){
   if(path.endsWith('/verify-otp')){assert.equal(body.binding,state.binding);if(body.code!=='123456')return json({error:{code:'invalid_or_expired_code',message:'private'}},401);return json({sessionToken:session,expiresAt:new Date(Date.now()+8*3600000).toISOString()});}
   assert.equal(headers.Authorization,`Bearer ${session}`);
   if(state.revoked)return json({error:{code:'authentication_required'}},401);
-  if(path.endsWith('/account'))return json({account:{id:'email:synthetic',email:state.email,claimed:state.funded,suspended:false,grantedMicro:state.funded?1000000:0,spentMicro:100,reservedMicro:0,availableMicro:state.funded?999900:0,expiresAt:new Date(Date.now()+86400000).toISOString()},sessionExpiresAt:new Date(Date.now()+8*3600000).toISOString(),inferenceEnabled:true,programEnabled:!state.paused,creditRequested:state.asked,starterCreditFutureField:true,
+  if(path.endsWith('/account'))return json({account:{id:'email:synthetic',email:state.email,claimed:state.funded,suspended:false,grantedMicro:state.funded?1000000:0,spentMicro:100,reservedMicro:0,availableMicro:state.funded?999900:0,expiresAt:new Date(Date.now()+86400000).toISOString()},sessionExpiresAt:new Date(Date.now()+8*3600000).toISOString(),inferenceEnabled:true,programEnabled:!state.paused,creditRequested:state.asked,...(state.declined?{creditDeclined:true,creditDeclineMessage:state.declined}:{}),creditTooLow:state.tooLow,starterCreditFutureField:true,
    models:[{id:'trial-coder',object:'model',owned_by:'factoryze',maxInputTokens:32768,maxOutputTokens:1024,outputParameter:'max_tokens'}],maxRequestBytes:65536,maxMessages:128,maxTools:32});
   if(path.endsWith('/trial/token')){state.issued++;state.lastToken=String(state.issued%10).repeat(43);return json({token:state.lastToken,basePath:'/api/gateway/v1',expiresAt:new Date(Date.now()+60000).toISOString()},201);}
   if(path.endsWith('/trial/request-credit')){state.notes.push(body.note);if(state.grantOnRequest){state.funded=true;return json({status:'granted'});}state.asked=true;return json({status:'requested'});}
@@ -57,6 +57,13 @@ test('revocation, lack of credit and paused service never fall back to BYOK',asy
  state.paused=false;state.funded=false;await assert.rejects(store.forEngine({}),/credit/i);assert.equal(isModelConfigured(await store.load({})),false);
  state.funded=true;state.revoked=true;assert.equal((await store.load({}))?.authentication,'trial');assert.equal(isModelConfigured(await store.load({})),false);
  assert.equal((await store.loadByok({}))?.model,'own-model');
+});
+test('credit below the cost of one call cannot start work, and a declined request arrives with its message',async()=>{
+ const {store,state}=fixture();await store.trial.request('cents@example.test');await store.trial.verify('123456');await store.trial.select('trial-coder');assert.equal(isModelConfigured(await store.load({})),true);
+ state.tooLow=true;assert.equal((await store.trial.view()).creditTooLow,true);assert.equal(isModelConfigured(await store.load({})),false);
+ await assert.rejects(store.forEngine({}),/credit/i);assert.equal(state.issued,0);
+ state.tooLow=false;state.funded=false;state.declined='x'.repeat(5000);const view=await store.trial.view();
+ assert.equal(view.creditDeclined,true);assert.equal(view.creditDeclineMessage?.length,1200,'an oversized message is cut, never a reason to lose the account view');
 });
 test('trial logout clears the device credential and keeps the saved BYOK connection',async()=>{
  const {store,values,session}=fixture();await store.save({...setup,apiKey:'keep-my-key'});await store.trial.request('logout@example.test');await store.trial.verify('123456');await store.trial.select('trial-coder');

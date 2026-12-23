@@ -82,7 +82,7 @@ export class TrialConnectionStore {
  async settings():Promise<ModelSettingsView|null>{
   const r=await this.record();if(!r.selected)return null;
   const v=await this.view().catch(()=>({signedIn:false,models:r.models??[],account:undefined,inferenceEnabled:false,programEnabled:false}));const m=v.models.find(m=>m.id===r.model);
-  const a=v.account;const eligible=Boolean(a?.claimed&&!a.suspended&&Date.parse(a.expiresAt)>Date.now()&&a.availableMicro>0&&(!a.dailyLimitMicro||Boolean(a.dailyAvailableMicro)));
+  const a=v.account;const eligible=Boolean(a?.claimed&&!a.suspended&&Date.parse(a.expiresAt)>Date.now()&&a.availableMicro>0&&!('creditTooLow' in v&&v.creditTooLow)&&(!a.dailyLimitMicro||Boolean(a.dailyAvailableMicro)));
   return {schema:1,agent:'factoryze',api:'openai-chat',authentication:'trial',source:'trial',baseURL:this.client.origin+'/api/gateway/v1',model:r.model||'Choose a trial model',
    contextWindow:m?.maxInputTokens??8192,maxOutputTokens:m?.maxOutputTokens??1024,budgetTokens:r.budgetTokens??100000,modules:{judge:false,scoring:false},hasKey:v.signedIn&&eligible&&v.inferenceEnabled&&v.programEnabled&&Boolean(m)};
  }
@@ -138,7 +138,7 @@ export class TrialConnectionStore {
   const v=await this.view(),r=await this.requireSession(),model=v.models.find(m=>m.id===r.model),a=v.account;
   if(!v.inferenceEnabled||!v.programEnabled)throw new Error('Factoryze trials are paused. Your work is saved; try again later.');
   if(!model)throw new Error('Choose an available trial model in Model connection.');
-  if(!a?.claimed||a.suspended||Date.parse(a.expiresAt)<=Date.now()||a.availableMicro<=0||Boolean(a.dailyLimitMicro&&a.dailyAvailableMicro===0))throw new Error('Trial credit or today’s sponsored limit is unavailable. Review your trial account in Model connection.');
+  if(!a?.claimed||a.suspended||Date.parse(a.expiresAt)<=Date.now()||a.availableMicro<=0||v.creditTooLow||Boolean(a.dailyLimitMicro&&a.dailyAvailableMicro===0))throw new Error('Trial credit or today’s sponsored limit is unavailable. Review your trial account in Model connection.');
   const token=r.sessionToken;let cached:{token:string;expires:number}|undefined;let renewal:Promise<string>|undefined;
   const authorize=async(signal?:AbortSignal)=>{
    const current=await this.requireSession();if(!current.selected||current.sessionToken!==token||current.model!==model.id)throw new Error('Trial connection changed. Start a new agent session.');

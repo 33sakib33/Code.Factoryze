@@ -38,6 +38,22 @@ test('used-up and expired credit offer to ask for more', () => {
   assert.equal(trialCreditState(view({ spentMicro: 2_000_000, availableMicro: 0 }, { creditRequested: true })).kind, 'waiting');
 });
 
+test('a declined request says so in the owner\'s words and can be asked again', () => {
+  const declined = trialCreditState(view(noCredit, { creditDeclined: true, creditDeclineMessage: 'The class is full.' }));
+  assert.deepEqual([declined.kind, declined.label, declined.canUse, declined.request], ['declined', 'Request declined', false, 'Request credit']);
+  assert.match(declined.message, /“The class is full\.”/);
+  assert.match(trialCreditState(view(noCredit, { creditDeclined: true })).message, /declined your request\. You can ask again/);
+  // Asking again, or having credit after all, matters more than an old answer.
+  assert.equal(trialCreditState(view(noCredit, { creditDeclined: true, creditRequested: true })).kind, 'waiting');
+  assert.equal(trialCreditState(view({}, { creditDeclined: true })).kind, 'ready');
+});
+
+test('credit too small for one call is not offered as ready', () => {
+  const low = trialCreditState(view({ spentMicro: 1_999_000, availableMicro: 1_000 }, { creditTooLow: true }));
+  assert.deepEqual([low.kind, low.label, low.canUse, low.request], ['low', 'Not enough credit', false, 'Request more credit']);
+  assert.equal(trialCreditState(view({ spentMicro: 1_999_000, availableMicro: 1_000 }, { creditTooLow: true, creditRequested: true })).kind, 'waiting');
+});
+
 test('a daily limit, a block and a paused program explain themselves without a request button', () => {
   const daily = trialCreditState(view({ dailyLimitMicro: 500_000, dailyAvailableMicro: 0 }));
   assert.deepEqual([daily.kind, daily.canUse, daily.request], ['daily', false, undefined]);
@@ -71,7 +87,7 @@ test('the footer\'s main button is the one next step for every credit state', ()
 
 test('a button that cannot be pressed is never offered, and "Cancel" never sits beside a sent request', () => {
   const states: [AccountPatch, Partial<TrialAccountView>][] = [[{}, {}], [noCredit, {}], [noCredit, { creditRequested: true }], [{ spentMicro: 2_000_000, availableMicro: 0 }, {}],
-    [{ expiresAt: new Date(Date.now() - day).toISOString() }, {}], [{ suspended: true }, {}], [{}, { programEnabled: false }], [{ dailyLimitMicro: 500_000, dailyAvailableMicro: 0 }, {}], [{}, { models: [] }]];
+    [{ expiresAt: new Date(Date.now() - day).toISOString() }, {}], [{ suspended: true }, {}], [noCredit, { creditDeclined: true }], [{}, { creditTooLow: true }], [{}, { programEnabled: false }], [{ dailyLimitMicro: 500_000, dailyAvailableMicro: 0 }, {}], [{}, { models: [] }]];
   for (const [account, extra] of states) {
     const state = trialCreditState(view(account, extra)), buttons = trialFooter(state);
     assert.equal(buttons.filter(b => b.primary).length, 1, `${state.kind}: exactly one main button`);

@@ -69,7 +69,8 @@ export class TrialClient {
   const r=await this.call('/account',token);
   const models:TrialModel[]=(Array.isArray(r.models)?r.models:[]).map((m:any)=>trialModelSchema.parse({id:m.id,maxInputTokens:m.maxInputTokens,maxOutputTokens:m.maxOutputTokens,outputParameter:m.outputParameter}));
   if(typeof r.inferenceEnabled!=='boolean'||typeof r.programEnabled!=='boolean'||!Number.isFinite(Date.parse(r.sessionExpiresAt)))throw new TrialError('service_unavailable');
-  return {account:trialAccountSchema.parse(r.account),creditRequested:r.creditRequested===true,models,sessionExpiresAt:r.sessionExpiresAt as string,inferenceEnabled:r.inferenceEnabled,programEnabled:r.programEnabled,
+  return {account:trialAccountSchema.parse(r.account),creditRequested:r.creditRequested===true,creditDeclined:r.creditDeclined===true,creditTooLow:r.creditTooLow===true,
+   ...(typeof r.creditDeclineMessage==='string'&&r.creditDeclineMessage?{creditDeclineMessage:r.creditDeclineMessage.slice(0,1200)}:{}),models,sessionExpiresAt:r.sessionExpiresAt as string,inferenceEnabled:r.inferenceEnabled,programEnabled:r.programEnabled,
    maxRequestBytes:Math.min(65536,Number(r.maxRequestBytes)||65536),maxMessages:Math.min(128,Number(r.maxMessages)||128),maxTools:Math.min(32,Number(r.maxTools)||32)};
  }
  /** Contests, or null when this service does not offer them. Signed out, the public list has no `joined`. */
